@@ -123,8 +123,8 @@ def fix_data_validation(sheet_xml: str, dv_match: re.Match) -> tuple[str, str, i
     
     # Находим свободную колонку
     target_col = find_free_column_right_of_dimension(sheet_xml)
+    target_col_num = column_to_number(target_col)
     
-    # Записываем значения в строку 2 (или создаём её)
     # Ищем <sheetData>
     sheetdata_match = re.search(r"(<sheetData[^>]*>)(.*?)(</sheetData>)", sheet_xml, re.DOTALL)
     if not sheetdata_match:
@@ -132,54 +132,66 @@ def fix_data_validation(sheet_xml: str, dv_match: re.Match) -> tuple[str, str, i
     
     sheetdata_content = sheetdata_match.group(2)
     
-    # Проверяем, есть ли строка 2
-    row2_match = re.search(r'(<row\s+r="2"[^>]*>)(.*?)(</row>)', sheetdata_content, re.DOTALL)
+    # Извлекаем все существующие строки с их номерами
+    row_pattern = re.compile(r'(<row\s+r="(\d+)"[^>]*>)(.*?)(</row>)', re.DOTALL)
+    existing_rows: dict[int, tuple[str, str, str, str]] = {}  # row_num -> (open_tag, row_num_str, content, close_tag)
     
-    # Создаём ячейки
-    cells_xml = []
-    for i, value in enumerate(values, start=2):
-        # Экранируем XML
+    for m in row_pattern.finditer(sheetdata_content):
+        row_num = int(m.group(2))
+        existing_rows[row_num] = (m.group(1), m.group(2), m.group(3), m.group(4))
+    
+    # Для каждого значения создаём/обновляем свою строку
+    for i, value in enumerate(values):
+        row_num = i + 2  # значения начинаются со строки 2
         value_escaped = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        cells_xml.append(f'<c r="{target_col}{i}" t="inlineStr"><is><t>{value_escaped}</t></is></c>')
-    
-    cells_str = "".join(cells_xml)
-    
-    if row2_match:
-        # Добавляем в существующую строку 2
-        old_row = row2_match.group(0)
-        # Обновляем spans
-        spans_match = re.search(r'spans="(\d+:\d+)"', old_row)
-        if spans_match:
-            old_spans = spans_match.group(1)
-            min_col, max_col = old_spans.split(":")
-            new_max_col = max(int(max_col), column_to_number(target_col))
-            new_spans = f"{min_col}:{new_max_col}"
-            new_row = old_row.replace(f'spans="{old_spans}"', f'spans="{new_spans}"')
-        else:
-            new_row = old_row
+        cell_xml = f'<c r="{target_col}{row_num}" t="inlineStr"><is><t>{value_escaped}</t></is></c>'
         
-        # Вставляем ячейки перед </row>
-        new_row = new_row.replace("</row>", f"{cells_str}</row>")
-        sheetdata_content = sheetdata_content.replace(old_row, new_row)
-    else:
-        # Создаём строку 2
-        new_row = f'<row r="2" spans="1:{column_to_number(target_col)}">{cells_str}</row>'
-        # Вставляем перед первой строкой или в начало sheetData
-        first_row_match = re.search(r"<row\s", sheetdata_content)
-        if first_row_match:
-            sheetdata_content = sheetdata_content[:first_row_match.start()] + new_row + sheetdata_content[first_row_match.start():]
+        if row_num in existing_rows:
+            # Добавляем ячейку в существующую строку
+            open_tag, row_num_str, content, close_tag = existing_rows[row_num]
+            
+            # Обновляем spans
+            spans_match = re.search(r'spans="(\d+:\d+)"', open_tag)
+            if spans_match:
+                old_spans = spans_match.group(1)
+                min_col_str, max_col_str = old_spans.split(":")
+                new_max_col = max(int(max_col_str), target_col_num)
+                new_spans = f"{min_col_str}:{new_max_col}"
+                open_tag = open_tag.replace(f'spans="{old_spans}"', f'spans="{new_spans}"')
+            else:
+                # Добавляем spans атрибут
+                open_tag = open_tag.replace(f'r="{row_num}"', f'r="{row_num}" spans="1:{target_col_num}"')
+            
+            # Вставляем ячейку перед </row>
+            new_content = content + cell_xml
+            existing_rows[row_num] = (open_tag, row_num_str, new_content, close_tag)
         else:
-            sheetdata_content = new_row + sheetdata_content
+            # Создаём новую строку
+            new_row = f'<row r="{row_num}" spans="1:{target_col_num}">{cell_xml}</row>'
+            existing_rows[row_num] = (new_row, str(row_num), "", "")
+    
+    # Пересобираем sheetData в правильном порядке строк
+    new_sheetdata_parts = []
+    for row_num in sorted(existing_rows.keys()):
+        open_tag, row_num_str, content, close_tag = existing_rows[row_num]
+        if content or close_tag:
+            # Существующая строка с обновлённым содержимым
+            new_sheetdata_parts.append(f"{open_tag}{content}{close_tag}")
+        else:
+            # Новая строка (уже полностью сформирована в open_tag)
+            new_sheetdata_parts.append(open_tag)
+    
+    new_sheetdata_content = "".join(new_sheetdata_parts)
     
     # Обновляем sheetData
-    new_sheet_xml = sheet_xml[:sheetdata_match.start(2)] + sheetdata_content + sheet_xml[sheetdata_match.end(2):]
+    new_sheet_xml = sheet_xml[:sheetdata_match.start(2)] + new_sheetdata_content + sheet_xml[sheetdata_match.end(2):]
     
     # Добавляем <cols> если нет
     if "<cols>" not in new_sheet_xml:
         # Ищем место для вставки (после <sheetFormatPr> или <dimension>)
         insert_match = re.search(r"(</sheetFormatPr>|</dimension>)", new_sheet_xml)
         if insert_match:
-            cols_xml = f'<cols><col min="{column_to_number(target_col)}" max="{column_to_number(target_col)}" width="9" customWidth="1" hidden="1"/></cols>'
+            cols_xml = f'<cols><col min="{target_col_num}" max="{target_col_num}" width="9" customWidth="1" hidden="1"/></cols>'
             new_sheet_xml = new_sheet_xml[:insert_match.end()] + cols_xml + new_sheet_xml[insert_match.end():]
     
     # Обновляем formula1
@@ -206,7 +218,7 @@ def fix_data_validation(sheet_xml: str, dv_match: re.Match) -> tuple[str, str, i
         max_col_num = column_to_number(max_col)
         max_row_num = int(max_row)
         
-        new_max_col_num = max(max_col_num, column_to_number(target_col))
+        new_max_col_num = max(max_col_num, target_col_num)
         new_max_row_num = max(max_row_num, len(values) + 1)
         
         new_max_col = column_to_letter(new_max_col_num)

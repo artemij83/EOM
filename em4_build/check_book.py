@@ -175,13 +175,13 @@ def check_cols_before_sheetdata(zf: zipfile.ZipFile) -> list[str]:
             root = ET.fromstring(zf.read(name))
             cols_idx = -1
             sheetdata_idx = -1
+            # Проходим ВСЕ дочерние элементы без break
             for i, child in enumerate(root):
                 tag = child.tag.replace(ns, "")
                 if tag == "cols":
                     cols_idx = i
                 elif tag == "sheetData":
                     sheetdata_idx = i
-                    break
             
             if cols_idx >= 0 and sheetdata_idx >= 0 and cols_idx > sheetdata_idx:
                 errors.append(f"{name}: <cols> после <sheetData>")
