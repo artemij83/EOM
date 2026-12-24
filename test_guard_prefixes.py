@@ -94,16 +94,19 @@ class TestGuardPrefixes(unittest.TestCase):
         code, output = run_guard(xlsx_path)
         self.assertEqual(code, 0, f"Expected OK (code 0) but got code {code}: {output}")
         self.assertIn("OK", output)
+        self.assertIn("ИТОГО ok.xlsx: OK", output)
         self.assertNotIn("FAIL", output)
     
     def test_ignorable_undeclared(self):
         """mc:Ignorable с необъявленным префиксом должен упасть."""
-        # Префиксы x14ac, xr, xr2, xr3 не объявлены в xmlns
+        # Объявляем xmlns:xr, но НЕ объявляем x14ac, xr2, xr3
+        # В mc:Ignorable указываем x14ac xr2 xr3 (все необъявлены)
         sheet_xml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-           mc:Ignorable="x14ac xr xr2 xr3"
+           xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision"
+           mc:Ignorable="x14ac xr2 xr3"
            xr:uid="{12345678-1234-1234-1234-123456789012}">
 <sheetData/>
 </worksheet>'''
@@ -116,10 +119,32 @@ class TestGuardPrefixes(unittest.TestCase):
         self.assertIn("FAIL", output)
         # Должно упомянуть хотя бы один из необъявленных префиксов
         self.assertTrue(
-            any(prefix in output for prefix in ["x14ac", "xr", "xr2", "xr3"]),
+            any(prefix in output for prefix in ["x14ac", "xr2", "xr3"]),
             f"Expected undeclared prefix in output: {output}"
         )
         self.assertIn("sheet1.xml", output)
+        self.assertIn("undeclared prefixes in mc:Ignorable", output)
+        self.assertIn("ИТОГО ignorable.xlsx: FAIL", output)
+    
+    def test_ignorable_missing(self):
+        """Атрибут mc:Ignorable отсутствует -> OK, код 0."""
+        # Нет mc:Ignorable, всё остальное корректно
+        sheet_xml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+           xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+           xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision"
+           xr:uid="{12345678-1234-1234-1234-123456789012}">
+<sheetData/>
+</worksheet>'''
+        
+        xlsx_path = Path(self.temp_dir) / "no_ignorable.xlsx"
+        create_minimal_xlsx(xlsx_path, sheet_xml=sheet_xml)
+        
+        code, output = run_guard(xlsx_path)
+        self.assertEqual(code, 0, f"Expected OK (code 0) but got code {code}: {output}")
+        self.assertIn("OK", output)
+        self.assertIn("ИТОГО no_ignorable.xlsx: OK", output)
+        self.assertNotIn("FAIL", output)
     
     def test_rid_without_rels(self):
         """Лист с r:id без соответствующего Relationship в .rels должен упасть."""
@@ -135,6 +160,7 @@ class TestGuardPrefixes(unittest.TestCase):
         self.assertEqual(code, 1, f"Expected FAIL (code 1) but got code {code}: {output}")
         self.assertIn("FAIL", output)
         self.assertIn("rId1", output)
+        self.assertIn("ИТОГО no_rels.xlsx: FAIL", output)
     
     def test_duplicate_uid(self):
         """Два листа с одинаковым xr:uid должны упасть."""
@@ -188,6 +214,7 @@ class TestGuardPrefixes(unittest.TestCase):
         self.assertEqual(code, 1, f"Expected FAIL (code 1) but got code {code}: {output}")
         self.assertIn("FAIL", output)
         self.assertIn("duplicate", output.lower())
+        self.assertIn("ИТОГО duplicate_uid.xlsx: FAIL", output)
     
     def test_broken_xml(self):
         """Битый XML в части должен упасть."""
@@ -207,6 +234,7 @@ class TestGuardPrefixes(unittest.TestCase):
         self.assertEqual(code, 1, f"Expected FAIL (code 1) but got code {code}: {output}")
         self.assertIn("FAIL", output)
         self.assertIn("XML parse error", output)
+        self.assertIn("ИТОГО broken.xlsx: FAIL", output)
 
 
 if __name__ == "__main__":

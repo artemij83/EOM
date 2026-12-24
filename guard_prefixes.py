@@ -185,16 +185,19 @@ def main() -> int:
         filepath = Path(filepath_str)
         if not filepath.exists():
             print(f"FAIL  {filepath}: file not found")
+            print(f"ИТОГО {filepath.name}: FAIL, нарушений 1")
             all_ok = False
             continue
         
         ok, errors = check_file(filepath)
         if ok:
             print(f"OK    {filepath.name}")
+            print(f"ИТОГО {filepath.name}: OK")
         else:
             all_ok = False
             for err in errors:
                 print(f"FAIL  {filepath.name}: {err}")
+            print(f"ИТОГО {filepath.name}: FAIL, нарушений {len(errors)}")
     
     return 0 if all_ok else 1
 
