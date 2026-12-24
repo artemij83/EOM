@@ -188,11 +188,34 @@ def fix_data_validation(sheet_xml: str, dv_match: re.Match) -> tuple[str, str, i
     
     # Добавляем <cols> если нет
     if "<cols>" not in new_sheet_xml:
-        # Ищем место для вставки (после <sheetFormatPr> или <dimension>)
-        insert_match = re.search(r"(</sheetFormatPr>|</dimension>)", new_sheet_xml)
-        if insert_match:
-            cols_xml = f'<cols><col min="{target_col_num}" max="{target_col_num}" width="9" customWidth="1" hidden="1"/></cols>'
-            new_sheet_xml = new_sheet_xml[:insert_match.end()] + cols_xml + new_sheet_xml[insert_match.end():]
+        cols_xml = f'<cols><col min="{target_col_num}" max="{target_col_num}" width="9" customWidth="1" hidden="1"/></cols>'
+        
+        # Ищем место для вставки в правильном порядке (cols идёт после sheetFormatPr):
+        # 1) <sheetFormatPr .../> (самозакрывающийся)
+        sfp_self_closing = re.search(r"<sheetFormatPr\b[^>]*/>", new_sheet_xml)
+        # 2) <sheetFormatPr ...>...</sheetFormatPr> (парный)
+        sfp_paired = re.search(r"<sheetFormatPr\b[^>]*>.*?</sheetFormatPr>", new_sheet_xml, re.DOTALL)
+        # 3) <dimension .../> (самозакрывающийся)
+        dim_self_closing = re.search(r"<dimension\b[^>]*/>", new_sheet_xml)
+        # 4) <dimension ...>...</dimension> (парный)
+        dim_paired = re.search(r"<dimension\b[^>]*>.*?</dimension>", new_sheet_xml, re.DOTALL)
+        # 5) открывающий тег <worksheet ...> (fallback)
+        worksheet_open = re.search(r"<worksheet\b[^>]*>", new_sheet_xml)
+        
+        insert_pos = -1
+        if sfp_self_closing:
+            insert_pos = sfp_self_closing.end()
+        elif sfp_paired:
+            insert_pos = sfp_paired.end()
+        elif dim_self_closing:
+            insert_pos = dim_self_closing.end()
+        elif dim_paired:
+            insert_pos = dim_paired.end()
+        elif worksheet_open:
+            insert_pos = worksheet_open.end()
+        
+        if insert_pos >= 0:
+            new_sheet_xml = new_sheet_xml[:insert_pos] + cols_xml + new_sheet_xml[insert_pos:]
     
     # Обновляем formula1
     new_formula1 = f"${target_col}$2:${target_col}${len(values) + 1}"
